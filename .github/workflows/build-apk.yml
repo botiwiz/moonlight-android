@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,3 +32,15 @@ jobs:
         with:
           name: moonlight-tablet-debug-apk
           path: app/build/outputs/apk/nonRoot/debug/*.apk
+
+      - name: Publish APK as a release (direct download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/nonRoot/debug/*.apk moonlight-tablet.apk
+          TAG="tablet-${GITHUB_REF_NAME//\//-}"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" moonlight-tablet.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Moonlight tablet build ($GITHUB_REF_NAME)" \
+            --notes "Debug build with drawing tablet support. Installs alongside official Moonlight as 'Moonlight (Debug)'."

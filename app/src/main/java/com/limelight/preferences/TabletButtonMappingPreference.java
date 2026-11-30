@@ -59,6 +59,8 @@ public class TabletButtonMappingPreference extends Preference {
 
     private class CaptureDialog extends Dialog {
         private int lastButtonState;
+        private int lastToolType = -1;
+        private TextView rawView;
         private boolean choosing;
         private TextView statusView;
         private TextView mappingsView;
@@ -82,7 +84,9 @@ public class TabletButtonMappingPreference extends Preference {
             instructions.setText("Hover the pen over this screen (don't touch the tablet) and press the pen " +
                     "button you want to change. Then choose which mouse button it should act as.\n\n" +
                     "In Pen output mode, buttons left on Default stay pen buttons (Windows treats the " +
-                    "barrel button as right click). In Absolute mouse mode, defaults are right/middle click.");
+                    "barrel button as right click). In Absolute mouse mode, defaults are right/middle click.\n\n" +
+                    "If a button does nothing here (\"Last input\" doesn't change when you press it), " +
+                    "Android isn't reporting it to apps.");
             instructions.setPadding(0, pad / 2, 0, pad / 2);
             root.addView(instructions);
 
@@ -91,6 +95,11 @@ public class TabletButtonMappingPreference extends Preference {
             statusView.setText("Waiting for a pen button press…");
             statusView.setPadding(0, pad / 2, 0, pad / 2);
             root.addView(statusView);
+
+            rawView = new TextView(context);
+            rawView.setText("Last input: none");
+            rawView.setAlpha(0.7f);
+            root.addView(rawView);
 
             TextView mappingsTitle = new TextView(context);
             mappingsTitle.setText("Current mappings:");
@@ -168,6 +177,19 @@ public class TabletButtonMappingPreference extends Preference {
             int pressed = buttonState & ~lastButtonState;
             lastButtonState = buttonState;
 
+            int toolType = event.getPointerCount() > 0 ? event.getToolType(0) : MotionEvent.TOOL_TYPE_UNKNOWN;
+            InputDevice dev = event.getDevice();
+            rawView.setText("Last input: " + (dev != null ? dev.getName() : "?") +
+                    "\n  action=" + MotionEvent.actionToString(event.getActionMasked()) +
+                    " tool=" + toolTypeName(toolType) + " buttons=0x" + Integer.toHexString(buttonState));
+
+            boolean becameEraser = toolType == MotionEvent.TOOL_TYPE_ERASER && lastToolType != MotionEvent.TOOL_TYPE_ERASER;
+            lastToolType = toolType;
+            if (becameEraser) {
+                chooseTarget(TabletButtonMap.ERASER_ID);
+                return true;
+            }
+
             for (int bit : TabletButtonMap.MAPPABLE_BUTTON_BITS) {
                 if ((pressed & bit) != 0) {
                     chooseTarget(TabletButtonMap.buttonId(bit));
@@ -192,9 +214,22 @@ public class TabletButtonMappingPreference extends Preference {
             return super.dispatchTouchEvent(event);
         }
 
+        private String toolTypeName(int toolType) {
+            switch (toolType) {
+                case MotionEvent.TOOL_TYPE_FINGER: return "finger";
+                case MotionEvent.TOOL_TYPE_STYLUS: return "pen";
+                case MotionEvent.TOOL_TYPE_MOUSE: return "mouse";
+                case MotionEvent.TOOL_TYPE_ERASER: return "eraser";
+                default: return "unknown";
+            }
+        }
+
         @Override
         public boolean dispatchKeyEvent(KeyEvent event) {
             InputDevice dev = event.getDevice();
+            rawView.setText("Last input: " + (dev != null ? dev.getName() : "?") + "\n  key=" +
+                    KeyEvent.keyCodeToString(event.getKeyCode()) +
+                    (event.getAction() == KeyEvent.ACTION_DOWN ? " down" : " up"));
             boolean fromExternalDevice = dev != null && !dev.isVirtual() &&
                     (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || dev.isExternal());
             int keyCode = event.getKeyCode();

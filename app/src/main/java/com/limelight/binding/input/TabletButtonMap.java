@@ -26,6 +26,9 @@ public class TabletButtonMap {
             MotionEvent.BUTTON_BACK, MotionEvent.BUTTON_FORWARD
     };
 
+    // Some pens report a barrel button as switching to the eraser tool while it's held
+    public static final String ERASER_ID = "t" + MotionEvent.TOOL_TYPE_ERASER;
+
     private final LinkedHashMap<String, String> map = new LinkedHashMap<>();
 
     public static TabletButtonMap fromString(String s) {
@@ -124,6 +127,9 @@ public class TabletButtonMap {
     }
 
     public static String describeButton(String id) {
+        if (id.equals(ERASER_ID)) {
+            return "Eraser mode (button that switches the pen to eraser)";
+        }
         if (id.startsWith("k")) {
             try {
                 return "Key " + KeyEvent.keyCodeToString(Integer.parseInt(id.substring(1)))

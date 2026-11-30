@@ -61,6 +61,21 @@ public class TabletButtonMappingPreference extends Preference {
         private int lastButtonState;
         private int lastToolType = -1;
         private TextView rawView;
+        private final java.util.ArrayDeque<String> rawLines = new java.util.ArrayDeque<>();
+        private String lastRawLine;
+
+        // Keeps a short history of distinct input events so brief events can be read
+        private void logRaw(String line) {
+            if (line.equals(lastRawLine)) {
+                return;
+            }
+            lastRawLine = line;
+            rawLines.addLast(line);
+            while (rawLines.size() > 15) {
+                rawLines.removeFirst();
+            }
+            rawView.setText("Input log (newest last):\n" + android.text.TextUtils.join("\n", rawLines));
+        }
         private boolean choosing;
         private TextView statusView;
         private TextView mappingsView;
@@ -85,7 +100,7 @@ public class TabletButtonMappingPreference extends Preference {
                     "button you want to change. Then choose which mouse button it should act as.\n\n" +
                     "In Pen output mode, buttons left on Default stay pen buttons (Windows treats the " +
                     "barrel button as right click). In Absolute mouse mode, defaults are right/middle click.\n\n" +
-                    "If a button does nothing here (\"Last input\" doesn't change when you press it), " +
+                    "If a button does nothing here (the input log doesn't change when you press it), " +
                     "Android isn't reporting it to apps.");
             instructions.setPadding(0, pad / 2, 0, pad / 2);
             root.addView(instructions);
@@ -97,7 +112,8 @@ public class TabletButtonMappingPreference extends Preference {
             root.addView(statusView);
 
             rawView = new TextView(context);
-            rawView.setText("Last input: none");
+            rawView.setText("Input log: press a pen button");
+            rawView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             rawView.setAlpha(0.7f);
             root.addView(rawView);
 
@@ -179,9 +195,10 @@ public class TabletButtonMappingPreference extends Preference {
 
             int toolType = event.getPointerCount() > 0 ? event.getToolType(0) : MotionEvent.TOOL_TYPE_UNKNOWN;
             InputDevice dev = event.getDevice();
-            rawView.setText("Last input: " + (dev != null ? dev.getName() : "?") +
-                    "\n  action=" + MotionEvent.actionToString(event.getActionMasked()) +
-                    " tool=" + toolTypeName(toolType) + " buttons=0x" + Integer.toHexString(buttonState));
+            logRaw((dev != null ? dev.getName() : "?") + " | " +
+                    MotionEvent.actionToString(event.getActionMasked()).replace("ACTION_", "") +
+                    " | tool=" + toolTypeName(toolType) + " | btn=0x" + Integer.toHexString(buttonState) +
+                    " | src=0x" + Integer.toHexString(event.getSource()));
 
             boolean becameEraser = toolType == MotionEvent.TOOL_TYPE_ERASER && lastToolType != MotionEvent.TOOL_TYPE_ERASER;
             lastToolType = toolType;
@@ -207,6 +224,11 @@ public class TabletButtonMappingPreference extends Preference {
         }
 
         @Override
+        public boolean dispatchTrackballEvent(MotionEvent event) {
+            return handleMotion(event) || super.dispatchTrackballEvent(event);
+        }
+
+        @Override
         public boolean dispatchTouchEvent(MotionEvent event) {
             if (handleMotion(event)) {
                 return true;
@@ -227,9 +249,11 @@ public class TabletButtonMappingPreference extends Preference {
         @Override
         public boolean dispatchKeyEvent(KeyEvent event) {
             InputDevice dev = event.getDevice();
-            rawView.setText("Last input: " + (dev != null ? dev.getName() : "?") + "\n  key=" +
-                    KeyEvent.keyCodeToString(event.getKeyCode()) +
-                    (event.getAction() == KeyEvent.ACTION_DOWN ? " down" : " up"));
+            logRaw((dev != null ? dev.getName() : "?") + " | KEY " +
+                    KeyEvent.keyCodeToString(event.getKeyCode()).replace("KEYCODE_", "") +
+                    " scan=" + event.getScanCode() +
+                    (event.getAction() == KeyEvent.ACTION_DOWN ? " down" : " up") +
+                    " | src=0x" + Integer.toHexString(event.getSource()));
             boolean fromExternalDevice = dev != null && !dev.isVirtual() &&
                     (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || dev.isExternal());
             int keyCode = event.getKeyCode();

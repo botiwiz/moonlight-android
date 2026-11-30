@@ -278,6 +278,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             streamView.setOnCapturedPointerListener(new View.OnCapturedPointerListener() {
                 @Override
                 public boolean onCapturedPointer(View view, MotionEvent motionEvent) {
+                    inputDiagEvent("CAPT", motionEvent);
                     return handleMotionEvent(view, motionEvent);
                 }
             });
@@ -740,6 +741,34 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (hasFocus && BuildConfig.DEBUG && !inputDiagDevicesListed) {
+            inputDiagDevicesListed = true;
+            inputDiagListDevices();
+            ((android.hardware.input.InputManager) getSystemService(Context.INPUT_SERVICE)).registerInputDeviceListener(
+                    new android.hardware.input.InputManager.InputDeviceListener() {
+                        @Override
+                        public void onInputDeviceAdded(int deviceId) {
+                            InputDevice dev = InputDevice.getDevice(deviceId);
+                            if (dev != null) {
+                                inputDiag("ADDED " + dev.getName() + " src=" + sourceToString(dev.getSources()));
+                            }
+                        }
+
+                        @Override
+                        public void onInputDeviceRemoved(int deviceId) {
+                            inputDiag("REMOVED id=" + deviceId);
+                        }
+
+                        @Override
+                        public void onInputDeviceChanged(int deviceId) {
+                            InputDevice dev = InputDevice.getDevice(deviceId);
+                            if (dev != null) {
+                                inputDiag("CHANGED " + dev.getName() + " src=" + sourceToString(dev.getSources()));
+                            }
+                        }
+                    }, null);
+        }
+
         super.onWindowFocusChanged(hasFocus);
 
         // We can't guarantee the state of modifiers keys which may have
@@ -2283,6 +2312,101 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         eventY = Math.min(Math.max(eventY, 0), streamView.getHeight());
 
         conn.sendMousePosition((short)eventX, (short)eventY, (short)streamView.getWidth(), (short)streamView.getHeight());
+    }
+
+    // ---- Input diagnostics (debug builds only) ----
+    // Shows what Android reports for each input device/event so tablet issues can be diagnosed.
+    private TextView inputDiagView;
+    private boolean inputDiagDevicesListed;
+    private final java.util.ArrayDeque<String> inputDiagLines = new java.util.ArrayDeque<>();
+    private final java.util.HashSet<String> inputDiagSeen = new java.util.HashSet<>();
+
+    private static String sourceToString(int src) {
+        StringBuilder sb = new StringBuilder(String.format("0x%x", src));
+        if ((src & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) sb.append(" STYLUS");
+        if ((src & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN) sb.append(" TOUCHSCREEN");
+        if ((src & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) sb.append(" MOUSE");
+        if ((src & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD) sb.append(" TOUCHPAD");
+        if (src == InputDevice.SOURCE_MOUSE_RELATIVE) sb.append(" MOUSE_REL");
+        if ((src & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD) sb.append(" KEYBOARD");
+        if ((src & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) sb.append(" JOYSTICK");
+        return sb.toString();
+    }
+
+    private void inputDiag(String line) {
+        if (!BuildConfig.DEBUG) {
+            return;
+        }
+        LimeLog.info("InputDiag: " + line);
+        if (inputDiagView == null) {
+            inputDiagView = new TextView(this);
+            inputDiagView.setTextColor(0xFFFFFF00);
+            inputDiagView.setBackgroundColor(0xA0000000);
+            inputDiagView.setTextSize(10);
+            inputDiagView.setFocusable(false);
+            inputDiagView.setClickable(false);
+            ((android.view.ViewGroup) getWindow().getDecorView()).addView(inputDiagView,
+                    new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        }
+        inputDiagLines.addLast(line);
+        while (inputDiagLines.size() > 14) {
+            inputDiagLines.removeFirst();
+        }
+        inputDiagView.setText(android.text.TextUtils.join("\n", inputDiagLines));
+    }
+
+    private void inputDiagListDevices() {
+        if (!BuildConfig.DEBUG) {
+            return;
+        }
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice dev = InputDevice.getDevice(id);
+            if (dev == null || dev.isVirtual()) {
+                continue;
+            }
+            inputDiag("DEV " + dev.getName() + " src=" + sourceToString(dev.getSources()) +
+                    (Build.VERSION.SDK_INT >= 29 && dev.isExternal() ? " ext" : ""));
+        }
+    }
+
+    private void inputDiagEvent(String path, MotionEvent event) {
+        if (!BuildConfig.DEBUG) {
+            return;
+        }
+        InputDevice dev = event.getDevice();
+        String key = path + "|" + event.getDeviceId() + "|" + event.getSource() + "|" +
+                event.getToolType(0) + "|" + event.getActionMasked();
+        if (!inputDiagSeen.add(key)) {
+            return;
+        }
+        inputDiag(path + " " + (dev != null ? dev.getName() : "?") +
+                " src=" + sourceToString(event.getSource()) +
+                " tool=" + event.getToolType(0) +
+                " act=" + MotionEvent.actionToString(event.getActionMasked()) +
+                " btn=" + event.getButtonState() +
+                " p=" + String.format("%.2f", event.getPressure()) +
+                " pen=" + isPenEvent(event) +
+                " grab=" + grabbedInput +
+                " cap=" + (inputCaptureProvider != null && inputCaptureProvider.isCapturingActive()) +
+                " pc=" + (Build.VERSION.SDK_INT >= 26 && streamView != null && streamView.hasPointerCapture()));
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        inputDiagEvent("TOUCH", event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        inputDiagEvent("GEN", event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTrackballEvent(MotionEvent event) {
+        inputDiagEvent("TRACKBALL", event);
+        return super.dispatchTrackballEvent(event);
     }
 
     @Override

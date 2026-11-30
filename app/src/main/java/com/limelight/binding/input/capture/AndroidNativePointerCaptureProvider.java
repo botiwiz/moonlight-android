@@ -51,6 +51,13 @@ public class AndroidNativePointerCaptureProvider extends AndroidPointerIconCaptu
                 continue;
             }
 
+            // Skip drawing tablets (USB/Bluetooth pen tablets). Capturing them turns their
+            // absolute pen input into relative touchpad input, which breaks plug-and-play
+            // pen support. Their pen events are handled as absolute pen input instead.
+            if (device.supportsSource(InputDevice.SOURCE_STYLUS) && !device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+                continue;
+            }
+
             if (device.supportsSource(InputDevice.SOURCE_MOUSE) ||
                     device.supportsSource(InputDevice.SOURCE_MOUSE_RELATIVE) ||
                     device.supportsSource(InputDevice.SOURCE_TOUCHPAD)) {

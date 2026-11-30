@@ -1679,23 +1679,102 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        float[] normalizedCoords = getStreamViewRelativeNormalizedXY(view, event, pointerIndex);
+        float[] normalizedCoords = getPenNormalizedXY(view, event, pointerIndex);
+        if (normalizedCoords == null) {
+            return false;
+        }
         float[] normalizedContactArea = getStreamViewNormalizedContactArea(event, pointerIndex);
         return conn.sendPenEvent(eventType, toolType, penButtons,
                 normalizedCoords[0], normalizedCoords[1],
-                getPressureOrDistance(event, pointerIndex),
+                Math.min(Math.max(getPressureOrDistance(event, pointerIndex), 0.0f), 1.0f),
                 normalizedContactArea[0], normalizedContactArea[1],
                 getRotationDegrees(event, pointerIndex), tiltDegrees) != MoonBridge.LI_ERR_UNSUPPORTED;
     }
 
     private static byte convertToolTypeToStylusToolType(MotionEvent event, int pointerIndex) {
+        if (event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_ERASER) {
+            return MoonBridge.LI_TOOL_TYPE_ERASER;
+        }
+        else if (isPenPointer(event, pointerIndex)) {
+            return MoonBridge.LI_TOOL_TYPE_PEN;
+        }
+        else {
+            return MoonBridge.LI_TOOL_TYPE_UNKNOWN;
+        }
+    }
+
+    // True for USB/Bluetooth drawing tablets (Wacom, Huion, XP-Pen, etc.) and built-in styluses
+    private static boolean isPenTabletDevice(InputDevice dev) {
+        return dev != null && dev.supportsSource(InputDevice.SOURCE_STYLUS);
+    }
+
+    // Some external drawing tablets report their pen with TOOL_TYPE_UNKNOWN or TOOL_TYPE_MOUSE
+    // (Android treats non-direct tablets as pointer devices), so also look at the device itself.
+    private static boolean isPenPointer(MotionEvent event, int pointerIndex) {
         switch (event.getToolType(pointerIndex)) {
-            case MotionEvent.TOOL_TYPE_ERASER:
-                return MoonBridge.LI_TOOL_TYPE_ERASER;
             case MotionEvent.TOOL_TYPE_STYLUS:
-                return MoonBridge.LI_TOOL_TYPE_PEN;
+            case MotionEvent.TOOL_TYPE_ERASER:
+                return true;
+            case MotionEvent.TOOL_TYPE_UNKNOWN:
+            case MotionEvent.TOOL_TYPE_MOUSE:
+                if (event.getSource() == InputDevice.SOURCE_MOUSE_RELATIVE) {
+                    return false;
+                }
+                return (event.getSource() & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                        isPenTabletDevice(event.getDevice());
             default:
-                return MoonBridge.LI_TOOL_TYPE_UNKNOWN;
+                return false;
+        }
+    }
+
+    private static boolean isPenEvent(MotionEvent event) {
+        return event.getPointerCount() >= 1 && isPenPointer(event, 0);
+    }
+
+    // Returns normalized [0, 1] stream coordinates for a pen pointer, or null if unavailable.
+    // Handles view-relative events, activity (window-relative) events, and raw device-space
+    // events delivered while pointer capture is active (the whole tablet area maps to the stream).
+    private float[] getPenNormalizedXY(View view, MotionEvent event, int pointerIndex) {
+        int eventSource = event.getSource();
+        if ((eventSource & InputDevice.SOURCE_CLASS_POSITION) != 0) {
+            InputDevice dev = event.getDevice();
+            if (dev == null) {
+                return null;
+            }
+            InputDevice.MotionRange xRange = dev.getMotionRange(MotionEvent.AXIS_X, eventSource);
+            InputDevice.MotionRange yRange = dev.getMotionRange(MotionEvent.AXIS_Y, eventSource);
+            if (xRange == null || yRange == null || xRange.getRange() <= 0 || yRange.getRange() <= 0) {
+                return null;
+            }
+            return new float[] {
+                    Math.min(Math.max(normalizeValueInRange(event.getX(pointerIndex), xRange), 0.0f), 1.0f),
+                    Math.min(Math.max(normalizeValueInRange(event.getY(pointerIndex), yRange), 0.0f), 1.0f)
+            };
+        }
+        else if (view != null) {
+            return getStreamViewRelativeNormalizedXY(view, event, pointerIndex);
+        }
+        else if (streamView.getWidth() > 0 && streamView.getHeight() > 0) {
+            // Activity-level events are in window coordinates
+            int[] loc = new int[2];
+            streamView.getLocationInWindow(loc);
+            float x = Math.min(Math.max(event.getX(pointerIndex) - loc[0], 0.0f), streamView.getWidth());
+            float y = Math.min(Math.max(event.getY(pointerIndex) - loc[1], 0.0f), streamView.getHeight());
+            return new float[] { x / streamView.getWidth(), y / streamView.getHeight() };
+        }
+        return null;
+    }
+
+    // Fallback for hosts without pen support (e.g. GeForce Experience): absolute mouse
+    private void sendPenAsMousePosition(View view, MotionEvent event) {
+        if (view != null && (event.getSource() & InputDevice.SOURCE_CLASS_POSITION) == 0) {
+            updateMousePosition(view, event);
+            return;
+        }
+        float[] coords = getPenNormalizedXY(view, event, 0);
+        if (coords != null) {
+            conn.sendMousePosition((short)(coords[0] * Short.MAX_VALUE), (short)(coords[1] * Short.MAX_VALUE),
+                    Short.MAX_VALUE, Short.MAX_VALUE);
         }
     }
 
@@ -1803,9 +1882,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                  eventSource == InputDevice.SOURCE_MOUSE_RELATIVE)
         {
             // This case is for mice and non-finger touch devices
+            boolean penEvent = isPenEvent(event);
             if (eventSource == InputDevice.SOURCE_MOUSE ||
                     (eventSource & InputDevice.SOURCE_CLASS_POSITION) != 0 || // SOURCE_TOUCHPAD
                     eventSource == InputDevice.SOURCE_MOUSE_RELATIVE ||
+                    penEvent ||
                     (event.getPointerCount() >= 1 &&
                             (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
                                     event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
@@ -1841,10 +1922,21 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     return true;
                 }
 
+                // Pens/drawing tablets go first so they're never treated as relative mice,
+                // even if pointer capture is active.
+                if (penEvent && trySendPenEvent(view, event)) {
+                    lastButtonState = buttonState;
+                    return true;
+                }
+
                 // Always update the position before sending any button events. If we're
                 // dealing with a stylus without hover support, our position might be
                 // significantly different than before.
-                if (inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
+                if (penEvent) {
+                    // Host doesn't support pen events, so emulate an absolute mouse
+                    sendPenAsMousePosition(view, event);
+                }
+                else if (inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
                     // Send the deltas straight from the motion event
                     short deltaX = (short)inputCaptureProvider.getRelativeAxisX(event);
                     short deltaY = (short)inputCaptureProvider.getRelativeAxisY(event);
@@ -1953,7 +2045,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 // Handle stylus presses
                 if (event.getPointerCount() == 1 && event.getActionIndex() == 0) {
                     if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+                        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER && isPenPointer(event, 0) &&
+                                (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || (buttonState & MotionEvent.BUTTON_PRIMARY) == 0)) {
                             lastAbsTouchDownTime = event.getEventTime();
                             lastAbsTouchDownX = event.getX(0);
                             lastAbsTouchDownY = event.getY(0);
@@ -1970,7 +2063,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         }
                     }
                     else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+                        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER && isPenPointer(event, 0) &&
+                                (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || (buttonState & MotionEvent.BUTTON_PRIMARY) == 0)) {
                             lastAbsTouchUpTime = event.getEventTime();
                             lastAbsTouchUpX = event.getX(0);
                             lastAbsTouchUpY = event.getY(0);

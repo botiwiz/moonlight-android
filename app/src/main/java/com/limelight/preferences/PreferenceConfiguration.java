@@ -1,5 +1,6 @@
 package com.limelight.preferences;
 
+import com.limelight.binding.input.TabletButtonMap;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -65,6 +66,8 @@ public class PreferenceConfiguration {
     private static final String TABLET_MODE_PREF_STRING = "checkbox_tablet_mode";
     private static final String TABLET_OUTPUT_PREF_STRING = "list_tablet_output";
     private static final String INPUT_DIAG_PREF_STRING = "checkbox_input_diag";
+    private static final String PEN_PRESSURE_SENSITIVITY_PREF_STRING = "seekbar_pen_pressure_sensitivity";
+    private static final String TABLET_BUTTON_MAP_PREF_STRING = "tablet_button_map";
     private static final String ENABLE_AUDIO_FX_PREF_STRING = "checkbox_enable_audiofx";
     private static final String REDUCE_REFRESH_RATE_PREF_STRING = "checkbox_reduce_refresh_rate";
     private static final String FULL_RANGE_PREF_STRING = "checkbox_full_range";
@@ -155,6 +158,8 @@ public class PreferenceConfiguration {
     public boolean tabletMode;
     public boolean tabletOutputMouse;
     public boolean inputDiagOverlay;
+    public int penPressureSensitivity;
+    public TabletButtonMap tabletButtonMap;
     public boolean enableAudioFx;
     public boolean reduceRefreshRate;
     public boolean fullRange;
@@ -604,6 +609,8 @@ public class PreferenceConfiguration {
         config.tabletMode = prefs.getBoolean(TABLET_MODE_PREF_STRING, true);
         config.tabletOutputMouse = "mouse".equals(prefs.getString(TABLET_OUTPUT_PREF_STRING, "pen"));
         config.inputDiagOverlay = prefs.getBoolean(INPUT_DIAG_PREF_STRING, false);
+        config.penPressureSensitivity = prefs.getInt(PEN_PRESSURE_SENSITIVITY_PREF_STRING, 100);
+        config.tabletButtonMap = TabletButtonMap.fromString(prefs.getString(TABLET_BUTTON_MAP_PREF_STRING, ""));
         config.enableAudioFx = prefs.getBoolean(ENABLE_AUDIO_FX_PREF_STRING, DEFAULT_ENABLE_AUDIO_FX);
         config.reduceRefreshRate = prefs.getBoolean(REDUCE_REFRESH_RATE_PREF_STRING, DEFAULT_REDUCE_REFRESH_RATE);
         config.fullRange = prefs.getBoolean(FULL_RANGE_PREF_STRING, DEFAULT_FULL_RANGE);

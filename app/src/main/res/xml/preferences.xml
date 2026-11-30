@@ -157,6 +157,22 @@
             android:entryValues="@array/tablet_output_values"
             android:dependency="checkbox_tablet_mode"
             android:defaultValue="pen" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_pen_pressure_sensitivity"
+            android:dependency="checkbox_tablet_mode"
+            android:defaultValue="100"
+            seekbar:min="25"
+            android:max="400"
+            seekbar:step="5"
+            android:dialogMessage="@string/summary_seekbar_pen_pressure_sensitivity"
+            android:summary="@string/summary_seekbar_pen_pressure_sensitivity"
+            android:text="@string/suffix_seekbar_pen_pressure_sensitivity"
+            android:title="@string/title_seekbar_pen_pressure_sensitivity"/>
+        <com.limelight.preferences.TabletButtonMappingPreference
+            android:key="tablet_button_map"
+            android:dependency="checkbox_tablet_mode"
+            android:defaultValue=""
+            android:title="@string/title_tablet_button_map" />
         <CheckBoxPreference
             android:key="checkbox_input_diag"
             android:title="@string/title_checkbox_input_diag"

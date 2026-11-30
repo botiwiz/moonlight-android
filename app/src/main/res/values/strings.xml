@@ -203,6 +203,10 @@
     <string name="summary_checkbox_tablet_mode">Plug-and-play support for USB/Bluetooth drawing tablets (XP-Pen, Huion, Wacom, etc). Disables mouse capture while a tablet is connected.</string>
     <string name="title_tablet_output">Graphics tablet output</string>
     <string name="summary_tablet_output">Pen sends pressure and tilt (requires Sunshine). Mouse works with any host.</string>
+    <string name="title_seekbar_pen_pressure_sensitivity">Pen pressure sensitivity</string>
+    <string name="summary_seekbar_pen_pressure_sensitivity">Higher values give more pressure from a lighter touch. 100% is unchanged.</string>
+    <string name="suffix_seekbar_pen_pressure_sensitivity">%</string>
+    <string name="title_tablet_button_map">Stylus button mapping</string>
     <string name="title_checkbox_input_diag">Show input debug overlay</string>
     <string name="summary_checkbox_input_diag">Shows which input devices and events Moonlight receives. Useful for troubleshooting tablets.</string>
     <string name="title_checkbox_mouse_nav_buttons">Enable back and forward mouse buttons</string>

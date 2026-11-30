@@ -4,6 +4,7 @@ package com.limelight;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.ControllerHandler;
+import com.limelight.binding.input.TabletButtonMap;
 import com.limelight.binding.input.TabletHelper;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureManager;
@@ -1697,11 +1698,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private boolean sendPenEventForPointer(View view, MotionEvent event, byte eventType, byte toolType, int pointerIndex) {
+        return sendPenEventForPointer(view, event, eventType, toolType, pointerIndex, event.getButtonState());
+    }
+
+    private boolean sendPenEventForPointer(View view, MotionEvent event, byte eventType, byte toolType, int pointerIndex, int buttonState) {
         byte penButtons = 0;
-        if ((event.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0) {
+        if ((buttonState & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_PRIMARY;
         }
-        if ((event.getButtonState() & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0) {
+        if ((buttonState & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_SECONDARY;
         }
 
@@ -1723,6 +1728,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 (dev == null || dev.getMotionRange(MotionEvent.AXIS_PRESSURE, event.getSource()) == null)) {
             // Device has no pressure sensor (or reports as a mouse): treat contact as full pressure
             pressureOrDistance = 1.0f;
+        }
+        else if ((eventType == MoonBridge.LI_TOUCH_EVENT_DOWN || eventType == MoonBridge.LI_TOUCH_EVENT_MOVE) &&
+                prefConfig.penPressureSensitivity != 100 && prefConfig.penPressureSensitivity > 0) {
+            // Pressure curve: >100% boosts light pressure, <100% reduces it
+            pressureOrDistance = (float)Math.pow(pressureOrDistance, 100.0 / prefConfig.penPressureSensitivity);
         }
         return conn.sendPenEvent(eventType, toolType, penButtons,
                 normalizedCoords[0], normalizedCoords[1],
@@ -2423,7 +2433,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     // ---- Graphics tablet mode ----
     // Tablet pen events are intercepted at the activity level, before view routing, pointer
     // capture or touch-mode handling can drop or reinterpret them.
-    private boolean tabletContact, tabletLeftDown, tabletRightDown, tabletMiddleDown;
+    private boolean tabletContact;
+    private int tabletMouseMask; // MouseButtonPacket buttons currently held down by the tablet
     private boolean tabletPenUnsupported;
     private boolean tabletDiagReportedPen, tabletDiagReportedMouse;
 
@@ -2453,11 +2464,33 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 break;
         }
 
+        int buttons = event.getButtonState();
+
+        // Apply the user's stylus button mapping
+        TabletButtonMap map = prefConfig.tabletButtonMap;
+        int mappedBits = 0;
+        int mappedMouseMask = 0;
+        for (int bit : TabletButtonMap.MAPPABLE_BUTTON_BITS) {
+            String target = map.get(TabletButtonMap.buttonId(bit));
+            if (target != null) {
+                mappedBits |= bit;
+                if ((buttons & bit) != 0) {
+                    mappedMouseMask |= TabletButtonMap.targetToMouseMask(target);
+                }
+            }
+        }
+        mappedMouseMask |= tabletKeyMouseMask;
+
         if (!prefConfig.tabletOutputMouse && !tabletPenUnsupported) {
-            if (sendTabletPenEvent(event)) {
+            if (sendTabletPenEvent(event, buttons & ~mappedBits)) {
                 if (!tabletDiagReportedPen) {
                     tabletDiagReportedPen = true;
                     inputDiag("TABLET -> sending pen events");
+                }
+                if (mappedMouseMask != tabletMouseMask) {
+                    // Make sure mapped clicks land where the pen is
+                    sendTabletMousePosition(event);
+                    updateTabletMouseButtons(mappedMouseMask);
                 }
                 return true;
             }
@@ -2470,36 +2503,89 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             inputDiag("TABLET -> sending absolute mouse");
         }
 
+        sendTabletMousePosition(event);
+
+        // Default mouse buttons for anything that isn't remapped
+        int unmapped = buttons & ~mappedBits;
+        int mouseMask = mappedMouseMask;
+        if (tabletContact || (unmapped & MotionEvent.BUTTON_PRIMARY) != 0) {
+            mouseMask |= 1 << MouseButtonPacket.BUTTON_LEFT;
+        }
+        if ((unmapped & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0) {
+            mouseMask |= 1 << MouseButtonPacket.BUTTON_RIGHT;
+        }
+        if ((unmapped & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0) {
+            mouseMask |= 1 << MouseButtonPacket.BUTTON_MIDDLE;
+        }
+        if ((unmapped & MotionEvent.BUTTON_BACK) != 0) {
+            mouseMask |= 1 << MouseButtonPacket.BUTTON_X1;
+        }
+        if ((unmapped & MotionEvent.BUTTON_FORWARD) != 0) {
+            mouseMask |= 1 << MouseButtonPacket.BUTTON_X2;
+        }
+        updateTabletMouseButtons(mouseMask);
+        return true;
+    }
+
+    private void sendTabletMousePosition(MotionEvent event) {
         float[] coords = getPenNormalizedXY(null, event, 0);
         if (coords != null) {
             conn.sendMousePosition((short)(coords[0] * Short.MAX_VALUE), (short)(coords[1] * Short.MAX_VALUE),
                     Short.MAX_VALUE, Short.MAX_VALUE);
         }
+    }
 
-        int buttons = event.getButtonState();
-        boolean left = tabletContact || (buttons & MotionEvent.BUTTON_PRIMARY) != 0;
-        boolean right = (buttons & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0;
-        boolean middle = (buttons & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0;
-        if (left != tabletLeftDown) {
-            tabletLeftDown = left;
-            if (left) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
-            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+    // Sends mouse button down/up for changes between the current and desired button masks
+    private void updateTabletMouseButtons(int desiredMask) {
+        byte[] allButtons = {MouseButtonPacket.BUTTON_LEFT, MouseButtonPacket.BUTTON_MIDDLE,
+                MouseButtonPacket.BUTTON_RIGHT, MouseButtonPacket.BUTTON_X1, MouseButtonPacket.BUTTON_X2};
+        for (byte button : allButtons) {
+            int bit = 1 << button;
+            if ((desiredMask & bit) != (tabletMouseMask & bit)) {
+                if ((desiredMask & bit) != 0) {
+                    conn.sendMouseButtonDown(button);
+                }
+                else {
+                    conn.sendMouseButtonUp(button);
+                }
+            }
         }
-        if (right != tabletRightDown) {
-            tabletRightDown = right;
-            if (right) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+        tabletMouseMask = desiredMask;
+    }
+
+    // Tablet buttons that arrive as key events (some tablets send pen buttons as keys)
+    private final java.util.HashMap<Integer, Integer> tabletKeysDown = new java.util.HashMap<>();
+    private int tabletKeyMouseMask;
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (prefConfig != null && prefConfig.tabletMode && grabbedInput && conn != null &&
+                event.getDevice() != null && !event.getDevice().isVirtual()) {
+            String target = prefConfig.tabletButtonMap.get(TabletButtonMap.keyId(event.getKeyCode()));
+            if (target != null) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    tabletKeysDown.put(event.getKeyCode(), TabletButtonMap.targetToMouseMask(target));
+                }
+                else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    tabletKeysDown.remove(event.getKeyCode());
+                }
+                int mask = 0;
+                for (int m : tabletKeysDown.values()) {
+                    mask |= m;
+                }
+                int previousKeyMask = tabletKeyMouseMask;
+                tabletKeyMouseMask = mask;
+                updateTabletMouseButtons((tabletMouseMask & ~previousKeyMask) | mask);
+                inputDiag("TABLET key " + KeyEvent.keyCodeToString(event.getKeyCode()) + " -> " +
+                        TabletButtonMap.targetName(target));
+                return true;
+            }
         }
-        if (middle != tabletMiddleDown) {
-            tabletMiddleDown = middle;
-            if (middle) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
-            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
-        }
-        return true;
+        return super.dispatchKeyEvent(event);
     }
 
     // Returns false if the host doesn't support pen events
-    private boolean sendTabletPenEvent(MotionEvent event) {
+    private boolean sendTabletPenEvent(MotionEvent event, int buttonState) {
         if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             return conn.sendPenEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, MoonBridge.LI_TOOL_TYPE_UNKNOWN, (byte)0,
                     0, 0, 0, 0, 0,
@@ -2518,7 +2604,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 event.getActionIndex() : 0;
         byte toolType = event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_ERASER ?
                 MoonBridge.LI_TOOL_TYPE_ERASER : MoonBridge.LI_TOOL_TYPE_PEN;
-        return sendPenEventForPointer(null, event, eventType, toolType, pointerIndex);
+        return sendPenEventForPointer(null, event, eventType, toolType, pointerIndex, buttonState);
     }
 
     @Override

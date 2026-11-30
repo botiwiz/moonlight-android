@@ -9,6 +9,8 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.limelight.binding.input.TabletHelper;
+
 
 // We extend AndroidPointerIconCaptureProvider because we want to also get the
 // pointer icon hiding behavior over our stream view just in case pointer capture
@@ -33,6 +35,12 @@ public class AndroidNativePointerCaptureProvider extends AndroidPointerIconCaptu
     // incorrect mouse input when using the SPen.
     // https://github.com/moonlight-stream/moonlight-android/issues/1030
     private boolean hasCaptureCompatibleInputDevice() {
+        // Pointer capture turns a graphics tablet's absolute pen into relative motion,
+        // so in graphics tablet mode don't capture while a tablet is connected.
+        if (TabletHelper.tabletModeEnabled && TabletHelper.isTabletConnected()) {
+            return false;
+        }
+
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(id);
             if (device == null) {
@@ -54,7 +62,7 @@ public class AndroidNativePointerCaptureProvider extends AndroidPointerIconCaptu
             // Skip drawing tablets (USB/Bluetooth pen tablets). Capturing them turns their
             // absolute pen input into relative touchpad input, which breaks plug-and-play
             // pen support. Their pen events are handled as absolute pen input instead.
-            if (device.supportsSource(InputDevice.SOURCE_STYLUS) && !device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            if (TabletHelper.isGraphicsTablet(device)) {
                 continue;
             }
 

@@ -4,6 +4,7 @@ package com.limelight;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.ControllerHandler;
+import com.limelight.binding.input.TabletHelper;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureManager;
 import com.limelight.binding.input.capture.InputCaptureProvider;
@@ -217,6 +218,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
+        TabletHelper.tabletModeEnabled = prefConfig.tabletMode;
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
 
         // Enter landscape unless we're on a square screen
@@ -279,6 +281,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 @Override
                 public boolean onCapturedPointer(View view, MotionEvent motionEvent) {
                     inputDiagEvent("CAPT", motionEvent);
+                    if (shouldHandleAsTablet(motionEvent)) {
+                        return handleTabletEvent(motionEvent);
+                    }
                     return handleMotionEvent(view, motionEvent);
                 }
             });
@@ -741,7 +746,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
-        if (hasFocus && BuildConfig.DEBUG && !inputDiagDevicesListed) {
+        if (hasFocus && prefConfig.inputDiagOverlay && !inputDiagDevicesListed) {
             inputDiagDevicesListed = true;
             inputDiagListDevices();
             ((android.hardware.input.InputManager) getSystemService(Context.INPUT_SERVICE)).registerInputDeviceListener(
@@ -1693,10 +1698,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private boolean sendPenEventForPointer(View view, MotionEvent event, byte eventType, byte toolType, int pointerIndex) {
         byte penButtons = 0;
-        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
+        if ((event.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_PRIMARY;
         }
-        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_SECONDARY) != 0) {
+        if ((event.getButtonState() & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_SECONDARY;
         }
 
@@ -1713,9 +1718,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return false;
         }
         float[] normalizedContactArea = getStreamViewNormalizedContactArea(event, pointerIndex);
+        float pressureOrDistance = Math.min(Math.max(getPressureOrDistance(event, pointerIndex), 0.0f), 1.0f);
+        if ((eventType == MoonBridge.LI_TOUCH_EVENT_DOWN || eventType == MoonBridge.LI_TOUCH_EVENT_MOVE) &&
+                (dev == null || dev.getMotionRange(MotionEvent.AXIS_PRESSURE, event.getSource()) == null)) {
+            // Device has no pressure sensor (or reports as a mouse): treat contact as full pressure
+            pressureOrDistance = 1.0f;
+        }
         return conn.sendPenEvent(eventType, toolType, penButtons,
                 normalizedCoords[0], normalizedCoords[1],
-                Math.min(Math.max(getPressureOrDistance(event, pointerIndex), 0.0f), 1.0f),
+                pressureOrDistance,
                 normalizedContactArea[0], normalizedContactArea[1],
                 getRotationDegrees(event, pointerIndex), tiltDegrees) != MoonBridge.LI_ERR_UNSUPPORTED;
     }
@@ -2334,43 +2345,43 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void inputDiag(String line) {
-        if (!BuildConfig.DEBUG) {
+        if (!prefConfig.inputDiagOverlay) {
             return;
         }
         LimeLog.info("InputDiag: " + line);
         if (inputDiagView == null) {
-            inputDiagView = new TextView(this);
-            inputDiagView.setTextColor(0xFFFFFF00);
-            inputDiagView.setBackgroundColor(0xA0000000);
-            inputDiagView.setTextSize(10);
-            inputDiagView.setFocusable(false);
-            inputDiagView.setClickable(false);
-            ((android.view.ViewGroup) getWindow().getDecorView()).addView(inputDiagView,
-                    new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            inputDiagView = findViewById(R.id.inputDiagOverlay);
+            if (inputDiagView == null) {
+                return;
+            }
+            inputDiagView.setVisibility(View.VISIBLE);
         }
         inputDiagLines.addLast(line);
-        while (inputDiagLines.size() > 14) {
+        while (inputDiagLines.size() > 16) {
             inputDiagLines.removeFirst();
         }
         inputDiagView.setText(android.text.TextUtils.join("\n", inputDiagLines));
     }
 
     private void inputDiagListDevices() {
-        if (!BuildConfig.DEBUG) {
+        if (!prefConfig.inputDiagOverlay) {
             return;
         }
+        inputDiag("Tablet mode=" + prefConfig.tabletMode + " output=" + (prefConfig.tabletOutputMouse ? "mouse" : "pen") +
+                " tabletConnected=" + TabletHelper.isTabletConnected());
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice dev = InputDevice.getDevice(id);
             if (dev == null || dev.isVirtual()) {
                 continue;
             }
             inputDiag("DEV " + dev.getName() + " src=" + sourceToString(dev.getSources()) +
+                    (TabletHelper.isGraphicsTablet(dev) ? " [TABLET]" : "") +
                     (Build.VERSION.SDK_INT >= 29 && dev.isExternal() ? " ext" : ""));
         }
     }
 
     private void inputDiagEvent(String path, MotionEvent event) {
-        if (!BuildConfig.DEBUG) {
+        if (prefConfig == null || !prefConfig.inputDiagOverlay) {
             return;
         }
         InputDevice dev = event.getDevice();
@@ -2385,7 +2396,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 " act=" + MotionEvent.actionToString(event.getActionMasked()) +
                 " btn=" + event.getButtonState() +
                 " p=" + String.format("%.2f", event.getPressure()) +
-                " pen=" + isPenEvent(event) +
+                " tablet=" + TabletHelper.isTabletPenEvent(event) +
                 " grab=" + grabbedInput +
                 " cap=" + (inputCaptureProvider != null && inputCaptureProvider.isCapturingActive()) +
                 " pc=" + (Build.VERSION.SDK_INT >= 26 && streamView != null && streamView.hasPointerCapture()));
@@ -2394,13 +2405,120 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         inputDiagEvent("TOUCH", event);
+        if (shouldHandleAsTablet(event)) {
+            return handleTabletEvent(event);
+        }
         return super.dispatchTouchEvent(event);
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         inputDiagEvent("GEN", event);
+        if (shouldHandleAsTablet(event)) {
+            return handleTabletEvent(event);
+        }
         return super.dispatchGenericMotionEvent(event);
+    }
+
+    // ---- Graphics tablet mode ----
+    // Tablet pen events are intercepted at the activity level, before view routing, pointer
+    // capture or touch-mode handling can drop or reinterpret them.
+    private boolean tabletContact, tabletLeftDown, tabletRightDown, tabletMiddleDown;
+    private boolean tabletPenUnsupported;
+    private boolean tabletDiagReportedPen, tabletDiagReportedMouse;
+
+    private boolean shouldHandleAsTablet(MotionEvent event) {
+        return prefConfig != null && prefConfig.tabletMode && grabbedInput && conn != null &&
+                TabletHelper.isTabletPenEvent(event);
+    }
+
+    private boolean handleTabletEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_MOVE:
+                tabletContact = true;
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_HOVER_ENTER:
+            case MotionEvent.ACTION_HOVER_MOVE:
+            case MotionEvent.ACTION_HOVER_EXIT:
+                tabletContact = false;
+                break;
+            default:
+                // Button press/release, scroll, etc: contact state unchanged
+                break;
+        }
+
+        if (!prefConfig.tabletOutputMouse && !tabletPenUnsupported) {
+            if (sendTabletPenEvent(event)) {
+                if (!tabletDiagReportedPen) {
+                    tabletDiagReportedPen = true;
+                    inputDiag("TABLET -> sending pen events");
+                }
+                return true;
+            }
+            tabletPenUnsupported = true;
+            inputDiag("TABLET -> host has no pen support, using absolute mouse");
+        }
+
+        if (!tabletDiagReportedMouse) {
+            tabletDiagReportedMouse = true;
+            inputDiag("TABLET -> sending absolute mouse");
+        }
+
+        float[] coords = getPenNormalizedXY(null, event, 0);
+        if (coords != null) {
+            conn.sendMousePosition((short)(coords[0] * Short.MAX_VALUE), (short)(coords[1] * Short.MAX_VALUE),
+                    Short.MAX_VALUE, Short.MAX_VALUE);
+        }
+
+        int buttons = event.getButtonState();
+        boolean left = tabletContact || (buttons & MotionEvent.BUTTON_PRIMARY) != 0;
+        boolean right = (buttons & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0;
+        boolean middle = (buttons & (MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0;
+        if (left != tabletLeftDown) {
+            tabletLeftDown = left;
+            if (left) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+        }
+        if (right != tabletRightDown) {
+            tabletRightDown = right;
+            if (right) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+        }
+        if (middle != tabletMiddleDown) {
+            tabletMiddleDown = middle;
+            if (middle) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
+            else conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+        }
+        return true;
+    }
+
+    // Returns false if the host doesn't support pen events
+    private boolean sendTabletPenEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            return conn.sendPenEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, MoonBridge.LI_TOOL_TYPE_UNKNOWN, (byte)0,
+                    0, 0, 0, 0, 0,
+                    MoonBridge.LI_ROT_UNKNOWN, MoonBridge.LI_TILT_UNKNOWN) != MoonBridge.LI_ERR_UNSUPPORTED;
+        }
+
+        byte eventType = getLiTouchTypeFromEvent(event);
+        if (eventType < 0) {
+            // Not a pen action we translate (e.g. scroll); swallow it
+            return true;
+        }
+
+        // Tablets have a single pen pointer. Force pen/eraser tool type, since some tablets
+        // report TOOL_TYPE_MOUSE or TOOL_TYPE_UNKNOWN.
+        int pointerIndex = (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || event.getActionMasked() == MotionEvent.ACTION_POINTER_UP) ?
+                event.getActionIndex() : 0;
+        byte toolType = event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_ERASER ?
+                MoonBridge.LI_TOOL_TYPE_ERASER : MoonBridge.LI_TOOL_TYPE_PEN;
+        return sendPenEventForPointer(null, event, eventType, toolType, pointerIndex);
     }
 
     @Override

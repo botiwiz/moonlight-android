@@ -50,4 +50,17 @@
         android:preferKeepClear="true"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/inputDiagOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="10dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginBottom="10dp"
+        android:layout_gravity="bottom|left"
+        android:textSize="10sp"
+        android:textColor="#FFFFFF00"
+        android:background="#A0000000"
+        android:visibility="gone" />
+
 </merge>

@@ -137,4 +137,12 @@
         <item>right</item>
         <item>left</item>
     </string-array>
+    <string-array name="tablet_output_names">
+        <item>Pen (pressure, Sunshine only)</item>
+        <item>Absolute mouse (any host)</item>
+    </string-array>
+    <string-array name="tablet_output_values" translatable="false">
+        <item>pen</item>
+        <item>mouse</item>
+    </string-array>
 </resources>

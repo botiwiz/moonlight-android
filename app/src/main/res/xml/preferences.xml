@@ -144,6 +144,24 @@
             android:title="@string/title_checkbox_absolute_mouse_mode"
             android:summary="@string/summary_checkbox_absolute_mouse_mode"
             android:defaultValue="false" />
+        <CheckBoxPreference
+            android:key="checkbox_tablet_mode"
+            android:title="@string/title_checkbox_tablet_mode"
+            android:summary="@string/summary_checkbox_tablet_mode"
+            android:defaultValue="true" />
+        <ListPreference
+            android:key="list_tablet_output"
+            android:title="@string/title_tablet_output"
+            android:summary="@string/summary_tablet_output"
+            android:entries="@array/tablet_output_names"
+            android:entryValues="@array/tablet_output_values"
+            android:dependency="checkbox_tablet_mode"
+            android:defaultValue="pen" />
+        <CheckBoxPreference
+            android:key="checkbox_input_diag"
+            android:title="@string/title_checkbox_input_diag"
+            android:summary="@string/summary_checkbox_input_diag"
+            android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/category_on_screen_controls_settings"
         android:key="category_onscreen_controls">
